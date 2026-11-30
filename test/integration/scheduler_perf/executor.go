@@ -363,7 +363,7 @@ func (e *WorkloadExecutor) createCompositePodGroupWithRetry(tCtx ktesting.TConte
 }
 
 func (e *WorkloadExecutor) runStopCollectingMetrics(tCtx ktesting.TContext, opIndex int) error {
-	items, err := stopCollectingMetrics(tCtx, e.collectorCancel, &e.collectorWG, e.workload.Threshold.Get(e.topicName), *e.workload.ThresholdMetricSelector, opIndex, e.collectors)
+	items, err := stopCollectingMetrics(tCtx, e.collectorCancel, &e.collectorWG, e.topicName, e.workload.Threshold.Get(e.topicName), *e.workload.ThresholdMetricSelector, opIndex, e.collectors)
 	if err != nil {
 		return err
 	}
@@ -424,7 +424,7 @@ func (e *WorkloadExecutor) runCreatePodsOp(tCtx ktesting.TContext, opIndex int, 
 		// CollectMetrics and SkipWaitToCompletion can never be true at the
 		// same time, so if we're here, it means that all pods have been
 		// scheduled.
-		items, err := stopCollectingMetrics(tCtx, e.collectorCancel, &e.collectorWG, e.workload.Threshold.Get(e.topicName), *e.workload.ThresholdMetricSelector, opIndex, e.collectors)
+		items, err := stopCollectingMetrics(tCtx, e.collectorCancel, &e.collectorWG, e.topicName, e.workload.Threshold.Get(e.topicName), *e.workload.ThresholdMetricSelector, opIndex, e.collectors)
 		if err != nil {
 			return err
 		}
@@ -758,7 +758,7 @@ func startCollectingMetrics(tCtx ktesting.TContext, collectorWG *sync.WaitGroup,
 	return collectorsList, cancel, nil
 }
 
-func stopCollectingMetrics(tCtx ktesting.TContext, collectorCancel func(string), collectorWG *sync.WaitGroup, threshold float64, tms thresholdMetricSelector, opIndex int, collectors []testDataCollector) ([]DataItem, error) {
+func stopCollectingMetrics(tCtx ktesting.TContext, collectorCancel func(string), collectorWG *sync.WaitGroup, topicName string, threshold float64, tms thresholdMetricSelector, opIndex int, collectors []testDataCollector) ([]DataItem, error) {
 	if b, ok := tCtx.TB().(*testing.B); ok {
 		b.StopTimer()
 	}
@@ -768,10 +768,15 @@ func stopCollectingMetrics(tCtx ktesting.TContext, collectorCancel func(string),
 	collectorCancel("collecting metrics, collector must stop first")
 	collectorWG.Wait()
 	var dataItems []DataItem
+	// The history is only needed when there is a threshold to check.
+	var baseline func(DataItem, string) (float64, bool)
+	if threshold != 0 {
+		baseline = historyBaseline(tCtx, topicName)
+	}
 	for _, collector := range collectors {
 		items := collector.collect()
 		dataItems = append(dataItems, items...)
-		err := applyThreshold(items, threshold, tms)
+		err := applyThreshold(items, threshold, tms, baseline)
 		if err != nil {
 			tCtx.Errorf("op %d: %s", opIndex, err)
 		}
