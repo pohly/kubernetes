@@ -312,6 +312,13 @@ const (
 	// min, max, and step fields.
 	DRAFractionalCapacityRange featuregate.Feature = "DRAFractionalCapacityRange"
 
+	// owner: @pohly
+	// kep: https://kep.k8s.io/6583
+	//
+	// Enables hierarchies of counters in partitionable devices
+	// via Counter.Parent.
+	DRAHierarchicalPartitioning featuregate.Feature = "DRAHierarchicalPartitioning"
+
 	// owner: @everpeace
 	// kep: http://kep.k8s.io/5491
 	//
@@ -1531,6 +1538,10 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
 		{Version: version.MustParse("1.38"), Default: true, PreRelease: featuregate.GA, LockToDefault: false}, // LockToDefault: true in 1.39; remove in 1.42
 	},
 
+	DRAHierarchicalPartitioning: {
+		{Version: version.MustParse("1.39"), Default: false, PreRelease: featuregate.Alpha},
+	},
+
 	DRAListTypeAttributes: {
 		{Version: version.MustParse("1.36"), Default: false, PreRelease: featuregate.Alpha},
 		{Version: version.MustParse("1.38"), Default: true, PreRelease: featuregate.Beta},
@@ -2608,6 +2619,8 @@ var defaultKubernetesFeatureGateDependencies = map[featuregate.Feature][]feature
 	DRAExtendedResourceCapacity: {DRAConsumableCapacity},
 
 	DRAFractionalCapacityRange: {DRAConsumableCapacity},
+
+	DRAHierarchicalPartitioning: {DRAPartitionableDevices},
 
 	DRAListTypeAttributes: {},
 

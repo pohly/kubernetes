@@ -263,6 +263,22 @@ func TestDeclarativeValidate(t *testing.T) {
 						field.Invalid(field.NewPath("spec", "sharedCounters").Index(0).Child("counters").Key("valid-key").Child("value"), "-1", "").WithOrigin("minimum"),
 					},
 				},
+				"valid: shared counter parent": {
+					input: mkResourceSliceWithSharedCounters(tweakSharedCounter(map[string]resource.Counter{
+						"parent-key": {Value: apiresource.MustParse("2")},
+						"child-key":  {Value: apiresource.MustParse("1"), Parent: new("parent-key")},
+					})),
+				},
+				"invalid: shared counter parent with uppercase": {
+					input: mkResourceSliceWithSharedCounters(tweakSharedCounter(map[string]resource.Counter{
+						"InvalidKey": {Value: apiresource.MustParse("2")},
+						"child-key":  {Value: apiresource.MustParse("1"), Parent: new("InvalidKey")},
+					})),
+					expectedErrs: field.ErrorList{
+						field.Invalid(field.NewPath("spec", "sharedCounters").Index(0).Child("counters"), "InvalidKey", "").WithOrigin("format=k8s-short-name").MarkBeta(),
+						field.Invalid(field.NewPath("spec", "sharedCounters").Index(0).Child("counters").Key("child-key").Child("parent"), "InvalidKey", "").WithOrigin("format=k8s-short-name"),
+					},
+				},
 				"invalid: shared counters empty": {
 					input: mkResourceSliceWithSharedCounters(tweakSharedCounter(nil)),
 					expectedErrs: field.ErrorList{

@@ -1107,6 +1107,7 @@ func validateCounterSet(counterSet resource.CounterSet, fldPath *field.Path) fie
 		// The size limit is enforced for across all sets by the caller.
 		allErrs = append(allErrs, validateMap(counterSet.Counters, resource.ResourceSliceMaxCountersPerCounterSet, validation.DNS1123LabelMaxLength,
 			validateCounterName, validateDeviceCounter, fldPath.Child("counters"), keysCovered)...)
+		allErrs = append(allErrs, validateCounterParents(counterSet.Counters, fldPath.Child("counters"))...)
 	}
 
 	return allErrs
@@ -1684,6 +1685,34 @@ func rangeHasFractional(r resource.CapacityRequestPolicyRange) bool {
 // isFractionalQuantity reports whether q has sub-integer precision.
 func isFractionalQuantity(q apiresource.Quantity) bool {
 	return !q.RoundUp(0)
+}
+
+// validateCounterParents checks that each parent refers to a counter in
+// the same counter set and that the parent chains have no cycles.
+// The name format is validated declaratively.
+func validateCounterParents(counters map[string]resource.Counter, fldPath *field.Path) field.ErrorList {
+	var allErrs field.ErrorList
+	for name, counter := range counters {
+		if counter.Parent == nil {
+			continue
+		}
+		parent := *counter.Parent
+		parentPath := fldPath.Key(name).Child("parent")
+		if _, ok := counters[parent]; !ok {
+			allErrs = append(allErrs, field.Invalid(parentPath, parent, "must refer to a counter in the same counter set"))
+			continue
+		}
+		// Following the chain for more than len(counters) steps means that it loops.
+		current := &parent
+		for steps := 0; current != nil && steps <= len(counters); steps++ {
+			if *current == name {
+				allErrs = append(allErrs, field.Invalid(parentPath, parent, "parent chain must not contain a cycle"))
+				break
+			}
+			current = counters[*current].Parent
+		}
+	}
+	return allErrs
 }
 
 // validateDeviceCounter validates counters in new or changed shared counter lists.

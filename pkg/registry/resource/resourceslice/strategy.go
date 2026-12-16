@@ -203,6 +203,7 @@ func dropDisabledFields(newSlice, oldSlice *resource.ResourceSlice) {
 	dropDisabledDRADeviceTaintsFields(newSlice, oldSlice)
 	dropDisabledDRAPartitionableDevicesFields(newSlice, oldSlice)
 	dropDisabledDRASharedConsumableCapacityFields(newSlice, oldSlice)
+	dropDisabledDRAHierarchicalPartitioningFields(newSlice, oldSlice)
 	dropDisabledDRADeviceBindingConditionsFields(newSlice, oldSlice)
 	dropDisabledDRAConsumableCapacityFields(newSlice, oldSlice)
 	dropDisabledDRADeviceCompatibilityGroupsFields(newSlice, oldSlice)
@@ -376,6 +377,38 @@ func draSharedConsumableCapacityFeatureInUse(slice *resource.ResourceSlice) bool
 				if counter.ValueFrom != nil {
 					return true
 				}
+			}
+		}
+	}
+
+	return false
+}
+
+// dropDisabledDRAHierarchicalPartitioningFields drops Counter.Parent
+// if it was not used in the old slice.
+func dropDisabledDRAHierarchicalPartitioningFields(newSlice, oldSlice *resource.ResourceSlice) {
+	if utilfeature.DefaultFeatureGate.Enabled(features.DRAHierarchicalPartitioning) ||
+		draHierarchicalPartitioningFeatureInUse(oldSlice) {
+		return
+	}
+
+	for i := range newSlice.Spec.SharedCounters {
+		for name, counter := range newSlice.Spec.SharedCounters[i].Counters {
+			counter.Parent = nil
+			newSlice.Spec.SharedCounters[i].Counters[name] = counter
+		}
+	}
+}
+
+func draHierarchicalPartitioningFeatureInUse(slice *resource.ResourceSlice) bool {
+	if slice == nil {
+		return false
+	}
+
+	for _, counterSet := range slice.Spec.SharedCounters {
+		for _, counter := range counterSet.Counters {
+			if counter.Parent != nil {
+				return true
 			}
 		}
 	}

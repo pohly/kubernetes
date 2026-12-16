@@ -1532,6 +1532,67 @@ func TestValidateResourceSlice(t *testing.T) {
 				return slice
 			}(),
 		},
+		"good-shared-counter-parent": {
+			slice: func() *resourceapi.ResourceSlice {
+				slice := testResourceSliceWithSharedCounters(goodName, goodName, driverName, 1)
+				slice.Spec.SharedCounters[0].Counters["parent"] = resourceapi.Counter{Value: resource.MustParse("16Gi")}
+				counter := slice.Spec.SharedCounters[0].Counters["memory"]
+				counter.Parent = new("parent")
+				slice.Spec.SharedCounters[0].Counters["memory"] = counter
+				return slice
+			}(),
+		},
+		"shared-counter-parent-missing": {
+			wantFailures: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "sharedCounters").Index(0).Child("counters").Key("memory").Child("parent"), "missing", "must refer to a counter in the same counter set"),
+			},
+			slice: func() *resourceapi.ResourceSlice {
+				slice := testResourceSliceWithSharedCounters(goodName, goodName, driverName, 1)
+				counter := slice.Spec.SharedCounters[0].Counters["memory"]
+				counter.Parent = new("missing")
+				slice.Spec.SharedCounters[0].Counters["memory"] = counter
+				return slice
+			}(),
+		},
+		"shared-counter-parent-self": {
+			wantFailures: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "sharedCounters").Index(0).Child("counters").Key("memory").Child("parent"), "memory", "parent chain must not contain a cycle"),
+			},
+			slice: func() *resourceapi.ResourceSlice {
+				slice := testResourceSliceWithSharedCounters(goodName, goodName, driverName, 1)
+				counter := slice.Spec.SharedCounters[0].Counters["memory"]
+				counter.Parent = new("memory")
+				slice.Spec.SharedCounters[0].Counters["memory"] = counter
+				return slice
+			}(),
+		},
+		"shared-counter-parent-in-other-counter-set": {
+			wantFailures: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "sharedCounters").Index(0).Child("counters").Key("memory").Child("parent"), "other", "must refer to a counter in the same counter set"),
+			},
+			slice: func() *resourceapi.ResourceSlice {
+				slice := testResourceSliceWithSharedCounters(goodName, goodName, driverName, 2)
+				slice.Spec.SharedCounters[1].Counters["other"] = resourceapi.Counter{Value: resource.MustParse("16Gi")}
+				counter := slice.Spec.SharedCounters[0].Counters["memory"]
+				counter.Parent = new("other")
+				slice.Spec.SharedCounters[0].Counters["memory"] = counter
+				return slice
+			}(),
+		},
+		"shared-counter-parent-cycle": {
+			wantFailures: field.ErrorList{
+				field.Invalid(field.NewPath("spec", "sharedCounters").Index(0).Child("counters").Key("a").Child("parent"), "b", "parent chain must not contain a cycle"),
+				field.Invalid(field.NewPath("spec", "sharedCounters").Index(0).Child("counters").Key("b").Child("parent"), "a", "parent chain must not contain a cycle"),
+			},
+			slice: func() *resourceapi.ResourceSlice {
+				slice := testResourceSliceWithSharedCounters(goodName, goodName, driverName, 1)
+				slice.Spec.SharedCounters[0].Counters = map[string]resourceapi.Counter{
+					"a": {Value: resource.MustParse("1"), Parent: new("b")},
+					"b": {Value: resource.MustParse("1"), Parent: new("a")},
+				}
+				return slice
+			}(),
+		},
 		"good-shared-counter-consumption-policy": {
 			slice: func() *resourceapi.ResourceSlice {
 				slice := testResourceSliceWithSharedCounters(goodName, goodName, driverName, 1)

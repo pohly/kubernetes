@@ -186,6 +186,15 @@ var sliceWithSharedConsumableSharedCounters = func() *resource.ResourceSlice {
 	return obj
 }()
 
+var sliceWithHierarchicalPartitioning = func() *resource.ResourceSlice {
+	obj := sliceWithPartitionableDevicesSharedCounters.DeepCopy()
+	obj.Spec.SharedCounters[0].Counters["total"] = resource.Counter{Value: k8sresource.MustParse("80Gi")}
+	counter := obj.Spec.SharedCounters[0].Counters["memory"]
+	counter.Parent = new("total")
+	obj.Spec.SharedCounters[0].Counters["memory"] = counter
+	return obj
+}()
+
 var sliceWithCapacity = func() *resource.ResourceSlice {
 	obj := slice.DeepCopy()
 	obj.Spec.Devices[0].Capacity = map[resource.QualifiedName]resource.DeviceCapacity{
@@ -416,6 +425,25 @@ func TestResourceSliceStrategyCreate(t *testing.T) {
 			featureOverrides: featuregatetesting.FeatureOverrides{features.DRAPartitionableDevices: true, features.DRAConsumableCapacity: true, features.DRASharedConsumableCapacity: true},
 			expectObj: func() *resource.ResourceSlice {
 				obj := sliceWithSharedConsumableConsumesCounters.DeepCopy()
+				obj.Generation = 1
+				return obj
+			}(),
+		},
+		"drop-fields-hierarchical-partitioning": {
+			obj:              sliceWithHierarchicalPartitioning,
+			featureOverrides: featuregatetesting.FeatureOverrides{features.DRAPartitionableDevices: true, features.DRAHierarchicalPartitioning: false},
+			expectObj: func() *resource.ResourceSlice {
+				obj := sliceWithHierarchicalPartitioning.DeepCopy()
+				obj.Spec.SharedCounters[0].Counters["memory"] = resource.Counter{Value: k8sresource.MustParse("40Gi")}
+				obj.Generation = 1
+				return obj
+			}(),
+		},
+		"keep-fields-hierarchical-partitioning": {
+			obj:              sliceWithHierarchicalPartitioning,
+			featureOverrides: featuregatetesting.FeatureOverrides{features.DRAPartitionableDevices: true, features.DRAHierarchicalPartitioning: true},
+			expectObj: func() *resource.ResourceSlice {
+				obj := sliceWithHierarchicalPartitioning.DeepCopy()
 				obj.Generation = 1
 				return obj
 			}(),

@@ -725,6 +725,26 @@ type Counter struct {
 	// +k8s:optional
 	// +featureGate=DRASharedConsumableCapacity
 	ConsumptionPolicy *CapacityRequestPolicy `json:"consumptionPolicy,omitempty" protobuf:"bytes,2,opt,name=consumptionPolicy"`
+
+	// parent optionally names another counter in the same counter set (and
+	// therefore in the same ResourceSlice) which is the parent of this counter
+	// in a hierarchy. Whenever a device consumes some amount of this counter,
+	// the same amount is also consumed from the parent counter and, in turn, from
+	// all of its direct and indirect parents. This ensures that the value of
+	// each counter in the hierarchy is never exceeded, regardless of the level
+	// at which devices consume counters.
+	//
+	// The parent must not be this counter itself and the parent chain must not
+	// contain cycles. The name must be a DNS label.
+	//
+	// This is an alpha field and requires enabling the DRAHierarchicalPartitioning
+	// feature gate.
+	//
+	// +optional
+	// +k8s:optional
+	// +k8s:format=k8s-short-name
+	// +featureGate=DRAHierarchicalPartitioning
+	Parent *string `json:"parent,omitempty" protobuf:"bytes,3,opt,name=parent"`
 }
 
 // CounterRequirement describes how much of a counter a device consumes.
