@@ -81,6 +81,7 @@ var SupportedFeatures = internal.Features{
 	DeviceBindingAndStatus:   true,
 	ConsumableCapacity:       true,
 	FractionalCapacityRange:  true,
+	HierarchicalPartitioning: true,
 	ListTypeAttributes:       true,
 	OptionalNodeOperations:   true,
 	SharedConsumableCapacity: true,

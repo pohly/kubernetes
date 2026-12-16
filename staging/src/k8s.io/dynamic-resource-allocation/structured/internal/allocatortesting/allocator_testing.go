@@ -11112,6 +11112,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 	// Accidental duplicates get caught here at runtime.
 	for _, moreCases := range []func() map[string]AllocatorTestCase{
 		sharedConsumableCapacityCases,
+		hierarchicalPartitioningCases,
 	} {
 		for name, tc := range moreCases() {
 			if _, exists := testcases[name]; exists {
@@ -14239,6 +14240,534 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				}
 				return results, matchError, errorIs
 			},
+		},
+	}
+}
+
+// expectHierarchical expects no allocation when features are missing.
+// All hierarchical partitioning test cases depend on shared consumable capacity.
+func expectHierarchical(adminAccess, prioritizedList bool) func([]any, types.GomegaMatcher, error, Features) ([]any, types.GomegaMatcher, error) {
+	return func(results []any, matchError types.GomegaMatcher, errorIs error, features Features) ([]any, types.GomegaMatcher, error) {
+		if !features.ConsumableCapacity || adminAccess && !features.AdminAccess || prioritizedList && !features.PrioritizedList {
+			return nil, g.MatchError(g.ContainSubstring("feature is disabled")), nil
+		}
+		if !features.PartitionableDevices || !features.SharedConsumableCapacity || !features.HierarchicalPartitioning {
+			return nil, nil, nil
+		}
+		return results, matchError, errorIs
+	}
+}
+
+func hierarchicalPartitioningCases() map[string]AllocatorTestCase {
+	// A node has 8 cores in two sockets with 4 cores each, each socket
+	// has two NUMA zones with 2 cores each. Requests for a CPU device
+	// at one of the levels consume that many cores at that level and
+	// (implicitly) at all levels above it.
+	const (
+		nodeCounter = "node"
+		socket0     = "socket-0"
+		socket1     = "socket-1"
+		numa00      = "numa-0-0"
+		numa01      = "numa-0-1"
+		numa10      = "numa-1-0"
+		numa11      = "numa-1-1"
+
+		cpusNode    = "cpus-node"
+		cpusSocket0 = "cpus-socket-0"
+		cpusSocket1 = "cpus-socket-1"
+		cpusNuma00  = "cpus-numa-0-0"
+		cpusNuma01  = "cpus-numa-0-1"
+		cpusNuma10  = "cpus-numa-1-0"
+		cpusNuma11  = "cpus-numa-1-1"
+
+		anyCPU    = "any-cpu"
+		socketCPU = "socket-cpu"
+		numaCPU   = "numa-cpu"
+
+		socketAttr   = "socket"
+		numaAttr     = "numa"
+		attrsPrefix  = `device.attributes["` + driverA + `"].`
+		driverPrefix = `device.driver == "` + driverA + `"`
+	)
+	cpus := func(name, counter string) wrapDevice {
+		return device(name).withAllowMultipleAllocations().
+			withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter: capacity0}))
+	}
+	cpuClass := func(name, expression string) *resourceapi.DeviceClass {
+		c := class(name, driverA)
+		c.Spec.Selectors = []resourceapi.DeviceSelector{{CEL: &resourceapi.CELDeviceSelector{Expression: driverPrefix + " && " + expression}}}
+		return c
+	}
+	classes := objects(
+		cpuClass(anyCPU, `!has(`+attrsPrefix+socketAttr+`) && !has(`+attrsPrefix+numaAttr+`)`),
+		cpuClass(socketCPU, `has(`+attrsPrefix+socketAttr+`) && !has(`+attrsPrefix+numaAttr+`)`),
+		cpuClass(numaCPU, `has(`+attrsPrefix+numaAttr+`)`),
+	)
+	eight := *resource.NewQuantity(8, resource.BinarySI)
+	// roundUp rounds requests up to the next multiple of step.
+	roundUp := func(step int64) *resourceapi.CapacityRequestPolicy {
+		q := *resource.NewQuantity(step, resource.BinarySI)
+		return &resourceapi.CapacityRequestPolicy{Default: new(q), ValidRange: &resourceapi.CapacityRequestPolicyRange{Min: new(q), Step: new(q)}}
+	}
+	// slices has a counter for each of the 8 cores.
+	// Test cases modify the returned slices where needed.
+	slices := func() []*resourceapi.ResourceSlice {
+		return unwrapResourceSlices(
+			sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
+				cpus(cpusNode, nodeCounter),
+				cpus(cpusSocket0, socket0).withAttribute(socketAttr, 0),
+				cpus(cpusSocket1, socket1).withAttribute(socketAttr, 1),
+				cpus(cpusNuma00, numa00).withAttribute(socketAttr, 0).withAttribute(numaAttr, 0),
+				cpus(cpusNuma01, numa01).withAttribute(socketAttr, 0).withAttribute(numaAttr, 1),
+				cpus(cpusNuma10, numa10).withAttribute(socketAttr, 1).withAttribute(numaAttr, 0),
+				cpus(cpusNuma11, numa11).withAttribute(socketAttr, 1).withAttribute(numaAttr, 1),
+			),
+			sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
+				counterSet(counterSet1).
+					withCounter(nodeCounter, eight).
+					withCounter(socket0, four).withParent(socket0, nodeCounter).
+					withCounter(socket1, four).withParent(socket1, nodeCounter).
+					withCounter(numa00, two).withParent(numa00, socket0).
+					withCounter(numa01, two).withParent(numa01, socket0).
+					withCounter(numa10, two).withParent(numa10, socket1).
+					withCounter(numa11, two).withParent(numa11, socket1),
+			),
+		)
+	}
+	withPolicy := func(c resourceapi.Counter, policy *resourceapi.CapacityRequestPolicy) resourceapi.Counter {
+		c.ConsumptionPolicy = policy
+		return c
+	}
+	// Indices into the slices returned by slices. Devices are in the order
+	// node, socket-0, socket-1, numa-0-0, numa-0-1, numa-1-0, numa-1-1.
+	const (
+		deviceSlice  = 0
+		counterSlice = 1
+	)
+
+	// Requests for a CPU device at each level. The first device of
+	// the right kind gets picked.
+	nodeRequest := func(name string, cores resource.Quantity) wrapDeviceRequest {
+		return deviceRequest(name, anyCPU, 1).withCapacityRequest(capacity0, cores)
+	}
+	socketRequest := func(name string, cores resource.Quantity) wrapDeviceRequest {
+		return deviceRequest(name, socketCPU, 1).withCapacityRequest(capacity0, cores)
+	}
+	numaRequest := func(name string, cores resource.Quantity) wrapDeviceRequest {
+		return deviceRequest(name, numaCPU, 1).withCapacityRequest(capacity0, cores)
+	}
+	// request asks for more cores at the level of the class.
+	request := func(name, class string, cores resource.Quantity) wrapDeviceRequest {
+		return deviceRequest(name, class, 1).withCapacityRequest(capacity0, cores)
+	}
+	// Only the directly referenced counter is recorded.
+	cpuResult := func(request, device, counter string, amount resource.Quantity) resourceapi.DeviceRequestAllocationResult {
+		result := deviceRequestAllocationResult(request, driverA, pool1, device).withConsumedCapacity(&fixedShareID, nil)
+		return withConsumedCounters(result, resourceapi.CounterSetConsumption{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter: amount}})
+	}
+	// cappedResult is the result for devices with a "cores" capacity,
+	// which gets recorded in addition to the counter.
+	cappedResult := func(request, device, counter string, cores resource.Quantity) resourceapi.DeviceRequestAllocationResult {
+		result := deviceRequestAllocationResult(request, driverA, pool1, device).
+			withConsumedCapacity(&fixedShareID, map[resourceapi.QualifiedName]resource.Quantity{capacity0: cores})
+		return withConsumedCounters(result, resourceapi.CounterSetConsumption{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter: cores}})
+	}
+	nodeResult := func(request string, cores resource.Quantity) resourceapi.DeviceRequestAllocationResult {
+		return cpuResult(request, cpusNode, nodeCounter, cores)
+	}
+	socketResult := func(request string, cores resource.Quantity) resourceapi.DeviceRequestAllocationResult {
+		return cpuResult(request, cpusSocket0, socket0, cores)
+	}
+	numaResult := func(request string, cores resource.Quantity) resourceapi.DeviceRequestAllocationResult {
+		return cpuResult(request, cpusNuma00, numa00, cores)
+	}
+	// Admin access does not consume anything.
+	adminResult := func(request, device string) resourceapi.DeviceRequestAllocationResult {
+		return deviceAllocationResult(request, driverA, pool1, device, true)
+	}
+	result := func(results ...resourceapi.DeviceRequestAllocationResult) any {
+		return matchAllocationResult(localNodeSelector(node1), results...)
+	}
+	features := Features{
+		PartitionableDevices:     true,
+		ConsumableCapacity:       true,
+		SharedConsumableCapacity: true,
+		HierarchicalPartitioning: true,
+	}
+	adminFeatures := features
+	adminFeatures.AdminAccess = true
+	prioritizedFeatures := features
+	prioritizedFeatures.PrioritizedList = true
+
+	return map[string]AllocatorTestCase{
+		// Counters with a parent but without valueFrom or consumption policy,
+		// so allocators without hierarchical partitioning must reject the pool
+		// because of the parent alone.
+		"hierarchical-partitioning-parent-only": {
+			features: Features{
+				PartitionableDevices:     true,
+				HierarchicalPartitioning: true,
+			},
+			claimsToAllocate: objects(claim(claim0).withRequests(deviceRequest(req0, classA, 1))),
+			classes:          objects(class(classA, driverA)),
+			slices: unwrapResourceSlices(
+				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
+					device(device1).withDeviceCounterConsumption(
+						deviceCounterConsumption(counterSet1, map[string]resource.Quantity{"socket": one}),
+					),
+				),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
+					counterSet(counterSet1).withCounter("node", two).withCounter("socket", one).withParent("socket", "node"),
+				),
+			),
+			node: node(node1, region1),
+			expectResults: []any{matchAllocationResult(
+				localNodeSelector(node1),
+				deviceAllocationResult(req0, driverA, pool1, device1, false),
+			)},
+			expectWithFeatures: func(results []any, matchError types.GomegaMatcher, errorIs error, features Features) ([]any, types.GomegaMatcher, error) {
+				if !features.PartitionableDevices || !features.HierarchicalPartitioning {
+					return nil, nil, nil
+				}
+				return results, matchError, errorIs
+			},
+		},
+		// 4 + 2 + 2 = 8 cores, so the node is full.
+		"hierarchical-partitioning-one-cpu-per-level-single-claim": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, four), socketRequest(req1, two), numaRequest(req2, two),
+			)),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectResults:      []any{result(nodeResult(req0, four), socketResult(req1, two), numaResult(req2, two))},
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+		"hierarchical-partitioning-one-cpu-per-level-reversed-single-claim": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				numaRequest(req0, two), socketRequest(req1, two), nodeRequest(req2, four),
+			)),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectResults:      []any{result(numaResult(req0, two), socketResult(req1, two), nodeResult(req2, four))},
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+		"hierarchical-partitioning-one-cpu-per-level-multiple-claims": {
+			features: features,
+			claimsToAllocate: objects(
+				claim(claim0).withRequests(nodeRequest(req0, four)),
+				claim(claim1).withRequests(socketRequest(req0, two)),
+				claim("claim-2").withRequests(numaRequest(req0, two)),
+			),
+			classes: classes,
+			slices:  slices(),
+			node:    node(node1, region1),
+			expectResults: []any{
+				result(nodeResult(req0, four)),
+				result(socketResult(req0, two)),
+				result(numaResult(req0, two)),
+			},
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+
+		"hierarchical-partitioning-one-more-node-cpu-fails-single-claim": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, four), socketRequest(req1, two), numaRequest(req2, two), request(req3, anyCPU, one),
+			)),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+		"hierarchical-partitioning-one-more-socket-cpu-fails-single-claim": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, four), socketRequest(req1, two), numaRequest(req2, two), request(req3, socketCPU, one),
+			)),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+		"hierarchical-partitioning-one-more-numa-cpu-fails-single-claim": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, four), socketRequest(req1, two), numaRequest(req2, two), request(req3, numaCPU, one),
+			)),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+
+		"hierarchical-partitioning-one-more-node-cpu-fails-multiple-claims": {
+			features: features,
+			claimsToAllocate: objects(
+				claim(claim0).withRequests(nodeRequest(req0, four)),
+				claim(claim1).withRequests(socketRequest(req0, two)),
+				claim("claim-2").withRequests(numaRequest(req0, two)),
+				claim("claim-3").withRequests(request(req0, anyCPU, one)),
+			),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+		"hierarchical-partitioning-one-more-socket-cpu-fails-multiple-claims": {
+			features: features,
+			claimsToAllocate: objects(
+				claim(claim0).withRequests(nodeRequest(req0, four)),
+				claim(claim1).withRequests(socketRequest(req0, two)),
+				claim("claim-2").withRequests(numaRequest(req0, two)),
+				claim("claim-3").withRequests(request(req0, socketCPU, one)),
+			),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+		"hierarchical-partitioning-one-more-numa-cpu-fails-multiple-claims": {
+			features: features,
+			claimsToAllocate: objects(
+				claim(claim0).withRequests(nodeRequest(req0, four)),
+				claim(claim1).withRequests(socketRequest(req0, two)),
+				claim("claim-2").withRequests(numaRequest(req0, two)),
+				claim("claim-3").withRequests(request(req0, numaCPU, one)),
+			),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+
+		"hierarchical-partitioning-one-more-node-cpu-with-admin-access-succeeds-single-claim": {
+			features: adminFeatures,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, four), socketRequest(req1, two), numaRequest(req2, two), request(req3, anyCPU, one).withAdminAccess(),
+			)),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectResults:      []any{result(nodeResult(req0, four), socketResult(req1, two), numaResult(req2, two), adminResult(req3, cpusNode))},
+			expectWithFeatures: expectHierarchical(true, false),
+		},
+		"hierarchical-partitioning-one-more-socket-cpu-with-admin-access-succeeds-single-claim": {
+			features: adminFeatures,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, four), socketRequest(req1, two), numaRequest(req2, two), request(req3, socketCPU, one).withAdminAccess(),
+			)),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectResults:      []any{result(nodeResult(req0, four), socketResult(req1, two), numaResult(req2, two), adminResult(req3, cpusSocket0))},
+			expectWithFeatures: expectHierarchical(true, false),
+		},
+		"hierarchical-partitioning-one-more-numa-cpu-with-admin-access-succeeds-single-claim": {
+			features: adminFeatures,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, four), socketRequest(req1, two), numaRequest(req2, two), request(req3, numaCPU, one).withAdminAccess(),
+			)),
+			classes:            classes,
+			slices:             slices(),
+			node:               node(node1, region1),
+			expectResults:      []any{result(nodeResult(req0, four), socketResult(req1, two), numaResult(req2, two), adminResult(req3, cpusNuma00))},
+			expectWithFeatures: expectHierarchical(true, false),
+		},
+
+		"hierarchical-partitioning-one-more-node-cpu-with-admin-access-succeeds-multiple-claims": {
+			features: adminFeatures,
+			claimsToAllocate: objects(
+				claim(claim0).withRequests(nodeRequest(req0, four)),
+				claim(claim1).withRequests(socketRequest(req0, two)),
+				claim("claim-2").withRequests(numaRequest(req0, two)),
+				claim("claim-3").withRequests(request(req0, anyCPU, one).withAdminAccess()),
+			),
+			classes: classes,
+			slices:  slices(),
+			node:    node(node1, region1),
+			expectResults: []any{
+				result(nodeResult(req0, four)),
+				result(socketResult(req0, two)),
+				result(numaResult(req0, two)),
+				result(adminResult(req0, cpusNode)),
+			},
+			expectWithFeatures: expectHierarchical(true, false),
+		},
+		"hierarchical-partitioning-one-more-socket-cpu-with-admin-access-succeeds-multiple-claims": {
+			features: adminFeatures,
+			claimsToAllocate: objects(
+				claim(claim0).withRequests(nodeRequest(req0, four)),
+				claim(claim1).withRequests(socketRequest(req0, two)),
+				claim("claim-2").withRequests(numaRequest(req0, two)),
+				claim("claim-3").withRequests(request(req0, socketCPU, one).withAdminAccess()),
+			),
+			classes: classes,
+			slices:  slices(),
+			node:    node(node1, region1),
+			expectResults: []any{
+				result(nodeResult(req0, four)),
+				result(socketResult(req0, two)),
+				result(numaResult(req0, two)),
+				result(adminResult(req0, cpusSocket0)),
+			},
+			expectWithFeatures: expectHierarchical(true, false),
+		},
+		"hierarchical-partitioning-one-more-numa-cpu-with-admin-access-succeeds-multiple-claims": {
+			features: adminFeatures,
+			claimsToAllocate: objects(
+				claim(claim0).withRequests(nodeRequest(req0, four)),
+				claim(claim1).withRequests(socketRequest(req0, two)),
+				claim("claim-2").withRequests(numaRequest(req0, two)),
+				claim("claim-3").withRequests(request(req0, numaCPU, one).withAdminAccess()),
+			),
+			classes: classes,
+			slices:  slices(),
+			node:    node(node1, region1),
+			expectResults: []any{
+				result(nodeResult(req0, four)),
+				result(socketResult(req0, two)),
+				result(numaResult(req0, two)),
+				result(adminResult(req0, cpusNuma00)),
+			},
+			expectWithFeatures: expectHierarchical(true, false),
+		},
+
+		// Fractions get rounded up consistently by counters and device capacity,
+		// so 3.5 + 1.5 + 1.5 requested cores consume 4 + 2 + 2 = 8.
+		"hierarchical-partitioning-fractional-requests-rounded-up-consume-all-cores": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, resource.MustParse("3.5")), socketRequest(req1, resource.MustParse("1.5")), numaRequest(req2, resource.MustParse("1.5")),
+			)),
+			classes: classes,
+			slices: func() []*resourceapi.ResourceSlice {
+				slices := slices()
+				counters := slices[counterSlice].Spec.SharedCounters[0].Counters
+				for name, counter := range counters {
+					counter.ConsumptionPolicy = roundUp(1)
+					counters[name] = counter
+				}
+				// Each device has as many cores as the counter it consumes.
+				for i := range slices[deviceSlice].Spec.Devices {
+					device := &slices[deviceSlice].Spec.Devices[i]
+					for name := range device.ConsumesCounters[0].Counters {
+						device.Capacity = map[resourceapi.QualifiedName]resourceapi.DeviceCapacity{capacity0: {Value: counters[name].Value, RequestPolicy: roundUp(1)}}
+					}
+				}
+				return slices
+			}(),
+			node:               node(node1, region1),
+			expectResults:      []any{result(cappedResult(req0, cpusNode, nodeCounter, four), cappedResult(req1, cpusSocket0, socket0, two), cappedResult(req2, cpusNuma00, numa00, two))},
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+		// 3.5 + 1.5 + 1.5 + 0.5 = 7 would fit without rounding up to 4 + 2 + 2 + 1.
+		"hierarchical-partitioning-fractional-requests-rounded-up-one-more-fails": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, resource.MustParse("3.5")), socketRequest(req1, resource.MustParse("1.5")), numaRequest(req2, resource.MustParse("1.5")),
+				request(req3, anyCPU, resource.MustParse("0.5")),
+			)),
+			classes: classes,
+			slices: func() []*resourceapi.ResourceSlice {
+				slices := slices()
+				counters := slices[counterSlice].Spec.SharedCounters[0].Counters
+				for name, counter := range counters {
+					counter.ConsumptionPolicy = roundUp(1)
+					counters[name] = counter
+				}
+				return slices
+			}(),
+			node:               node(node1, region1),
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+
+		// Counters and device capacity get rounded up separately.
+		// Both node CPU requests are for 1 core.
+		// With a step of 5 for one of the two, they consume 10 of 8.
+		"hierarchical-partitioning-inconsistent-counter-step-two-requests-fail": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				request(req0, anyCPU, one), request(req1, anyCPU, one),
+			)),
+			classes: classes,
+			slices: func() []*resourceapi.ResourceSlice {
+				slices := slices()
+				slices[counterSlice].Spec.SharedCounters[0].Counters[nodeCounter] = withPolicy(slices[counterSlice].Spec.SharedCounters[0].Counters[nodeCounter], roundUp(5))
+				slices[deviceSlice].Spec.Devices[0].Capacity = map[resourceapi.QualifiedName]resourceapi.DeviceCapacity{capacity0: {Value: eight, RequestPolicy: roundUp(1)}}
+				return slices
+			}(),
+			node:               node(node1, region1),
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+		"hierarchical-partitioning-inconsistent-device-step-two-requests-fail": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				request(req0, anyCPU, one), request(req1, anyCPU, one),
+			)),
+			classes: classes,
+			slices: func() []*resourceapi.ResourceSlice {
+				slices := slices()
+				slices[counterSlice].Spec.SharedCounters[0].Counters[nodeCounter] = withPolicy(slices[counterSlice].Spec.SharedCounters[0].Counters[nodeCounter], roundUp(1))
+				slices[deviceSlice].Spec.Devices[0].Capacity = map[resourceapi.QualifiedName]resourceapi.DeviceCapacity{capacity0: {Value: eight, RequestPolicy: roundUp(5)}}
+				return slices
+			}(),
+			node:               node(node1, region1),
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+
+		// Socket requests get rounded up to 2 cores, which must also be
+		// charged to the node: 6 + 2 fits, 7 + 2 does not (7 + 1 would).
+		"hierarchical-partitioning-rounded-socket-request-charged-to-node": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, *resource.NewQuantity(6, resource.BinarySI)), socketRequest(req1, one),
+			)),
+			classes: classes,
+			slices: func() []*resourceapi.ResourceSlice {
+				slices := slices()
+				slices[counterSlice].Spec.SharedCounters[0].Counters[socket0] = withPolicy(slices[counterSlice].Spec.SharedCounters[0].Counters[socket0], roundUp(2))
+				slices[counterSlice].Spec.SharedCounters[0].Counters[socket1] = withPolicy(slices[counterSlice].Spec.SharedCounters[0].Counters[socket1], roundUp(2))
+				return slices
+			}(),
+			node:               node(node1, region1),
+			expectResults:      []any{result(cpuResult(req0, cpusNode, nodeCounter, *resource.NewQuantity(6, resource.BinarySI)), cpuResult(req1, cpusSocket0, socket0, two))},
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+		"hierarchical-partitioning-rounded-socket-request-charged-to-node-fails": {
+			features: features,
+			claimsToAllocate: objects(claim(claim0).withRequests(
+				nodeRequest(req0, *resource.NewQuantity(7, resource.BinarySI)), socketRequest(req1, one),
+			)),
+			classes: classes,
+			slices: func() []*resourceapi.ResourceSlice {
+				slices := slices()
+				slices[counterSlice].Spec.SharedCounters[0].Counters[socket0] = withPolicy(slices[counterSlice].Spec.SharedCounters[0].Counters[socket0], roundUp(2))
+				slices[counterSlice].Spec.SharedCounters[0].Counters[socket1] = withPolicy(slices[counterSlice].Spec.SharedCounters[0].Counters[socket1], roundUp(2))
+				return slices
+			}(),
+			node:               node(node1, region1),
+			expectWithFeatures: expectHierarchical(false, false),
+		},
+
+		// A NUMA zone has only two cores, a socket has four.
+		"hierarchical-partitioning-prioritized-list-falls-back-to-socket": {
+			features: prioritizedFeatures,
+			claimsToAllocate: objects(claim(claim0).withRequests(requestWithPrioritizedList(req0,
+				subRequest(subReq0, numaCPU, 2).withCapacityRequest(capacity0, three),
+				subRequest(subReq1, socketCPU, 2).withCapacityRequest(capacity0, three),
+			))),
+			classes: classes,
+			slices:  slices(),
+			node:    node(node1, region1),
+			expectResults: []any{result(
+				cpuResult(req0SubReq1, cpusSocket0, socket0, three),
+				cpuResult(req0SubReq1, cpusSocket1, socket1, three),
+			)},
+			expectWithFeatures: expectHierarchical(false, true),
 		},
 	}
 }

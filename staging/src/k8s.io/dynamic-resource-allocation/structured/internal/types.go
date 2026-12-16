@@ -84,6 +84,7 @@ type Features struct {
 	DeviceBindingAndStatus   bool
 	DeviceTaints             bool
 	FractionalCapacityRange  bool
+	HierarchicalPartitioning bool
 	ListTypeAttributes       bool
 	OptionalNodeOperations   bool
 	PartitionableDevices     bool
@@ -116,6 +117,9 @@ func (f Features) Set() sets.Set[string] {
 	}
 	if f.FractionalCapacityRange {
 		enabled.Insert("DRAFractionalCapacityRange")
+	}
+	if f.HierarchicalPartitioning {
+		enabled.Insert("DRAHierarchicalPartitioning")
 	}
 	if f.ListTypeAttributes {
 		enabled.Insert("DRAListTypeAttributes")
@@ -157,6 +161,8 @@ func FeaturesFromSet(features sets.Set[string]) Features {
 			f.DeviceTaints = true
 		case "DRAFractionalCapacityRange":
 			f.FractionalCapacityRange = true
+		case "DRAHierarchicalPartitioning":
+			f.HierarchicalPartitioning = true
 		case "DRAListTypeAttributes":
 			f.ListTypeAttributes = true
 		case "DRAOptionalNodeOperations":
@@ -182,6 +188,7 @@ var FeaturesAll = Features{
 	DeviceBindingAndStatus:   true,
 	DeviceTaints:             true,
 	FractionalCapacityRange:  true,
+	HierarchicalPartitioning: true,
 	ListTypeAttributes:       true,
 	OptionalNodeOperations:   true,
 	PartitionableDevices:     true,

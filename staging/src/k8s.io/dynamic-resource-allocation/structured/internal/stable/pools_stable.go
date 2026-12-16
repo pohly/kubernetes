@@ -69,6 +69,13 @@ func GatherPools(ctx context.Context, slicesForNode []*draapi.ResourceSlice, nod
 			continue
 		}
 
+		// Same for parented counters: without hierarchical partitioning,
+		// consumption would not get charged to the ancestors.
+		if !features.HierarchicalPartitioning && sliceUsesHierarchicalPartitioning(slice) {
+			klog.FromContext(ctx).V(5).Info("Ignoring resource slice because it uses counter parents while the DRAHierarchicalPartitioning feature is disabled; its pool will be treated as incomplete", "resourceslice", klog.KObj(slice))
+			continue
+		}
+
 		// While the DRADeviceCompatibilityGroups feature is disabled, this
 		// allocator cannot validate co-allocation against compatibility
 		// groups, so slices with devices which declare them get ignored.
@@ -168,6 +175,9 @@ func GatherPools(ctx context.Context, slicesForNode []*draapi.ResourceSlice, nod
 			// The fallback must not restore slices excluded for unsupported consumption.
 			allSlicesForPool = slices.DeleteFunc(allSlicesForPool, sliceUsesSharedConsumableCapacity)
 		}
+		if !features.HierarchicalPartitioning {
+			allSlicesForPool = slices.DeleteFunc(allSlicesForPool, sliceUsesHierarchicalPartitioning)
+		}
 		// Use the more complete number of slices to check for "incomplete pool".
 		//
 		// The slices that we return to the caller still don't represent the whole
@@ -239,6 +249,17 @@ func sliceUsesSharedConsumableCapacity(slice *draapi.ResourceSlice) bool {
 				if counter.ValueFrom != nil {
 					return true
 				}
+			}
+		}
+	}
+	return false
+}
+
+func sliceUsesHierarchicalPartitioning(slice *draapi.ResourceSlice) bool {
+	for _, set := range slice.Spec.SharedCounters {
+		for _, counter := range set.Counters {
+			if counter.Parent != nil {
+				return true
 			}
 		}
 	}
