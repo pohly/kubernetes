@@ -136,6 +136,9 @@ func init() {
 				{ErrorType: "FieldValueInvalid", Origin: "format=k8s-short-name"},
 				{ErrorType: "FieldValueRequired"},
 			},
+			"spec.sharedCounters[*].counters[*].parent": {
+				{ErrorType: "FieldValueInvalid", Origin: "format=k8s-short-name"},
+			},
 			"spec.sharedCounters[*].counters[*].value": {
 				{ErrorType: "FieldValueInvalid", Origin: "minimum"},
 			},

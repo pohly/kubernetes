@@ -206,6 +206,11 @@ func (in *Counter) DeepCopyInto(out *Counter) {
 		*out = new(CapacityRequestPolicy)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Parent != nil {
+		in, out := &in.Parent, &out.Parent
+		*out = new(string)
+		**out = **in
+	}
 	return
 }
 

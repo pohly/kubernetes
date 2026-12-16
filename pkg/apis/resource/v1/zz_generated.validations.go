@@ -389,6 +389,37 @@ func Validate_Counter(
 		errs = append(errs, fn(fldPath.Child("consumptionPolicy"), obj.ConsumptionPolicy, oldVal, oldObj != nil)...)
 	}
 
+	{ // field resourcev1.Counter.Parent
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *string,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if obj == oldObj || (obj != nil && oldObj != nil && *obj == *oldObj) {
+					return nil
+				}
+			}
+			// call field-attached validations
+			earlyReturn := false
+			if e := validate.OptionalPointer(ctx, op, fldPath, obj, oldObj).MarkShortCircuit(); len(e) != 0 {
+				earlyReturn = true
+			}
+			if earlyReturn {
+				return // do not proceed
+			}
+			if e := validate.ShortName(ctx, op, fldPath, obj, oldObj); len(e) != 0 {
+				errs = append(errs, e...)
+			}
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *resourcev1.Counter) *string {
+				return oldObj.Parent
+			})
+		errs = append(errs, fn(fldPath.Child("parent"), obj.Parent, oldVal, oldObj != nil)...)
+	}
+
 	return errs
 }
 

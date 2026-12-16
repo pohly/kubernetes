@@ -13047,6 +13047,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: consumptionPolicy
       type:
         namedType: io.k8s.api.resource.v1.CapacityRequestPolicy
+    - name: parent
+      type:
+        scalar: string
     - name: value
       type:
         namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
@@ -14208,6 +14211,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: consumptionPolicy
       type:
         namedType: io.k8s.api.resource.v1beta1.CapacityRequestPolicy
+    - name: parent
+      type:
+        scalar: string
     - name: value
       type:
         namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
@@ -14979,6 +14985,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: consumptionPolicy
       type:
         namedType: io.k8s.api.resource.v1beta2.CapacityRequestPolicy
+    - name: parent
+      type:
+        scalar: string
     - name: value
       type:
         namedType: io.k8s.apimachinery.pkg.api.resource.Quantity

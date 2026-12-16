@@ -510,6 +510,13 @@ func (m *Counter) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if m.Parent != nil {
+		i -= len(*m.Parent)
+		copy(dAtA[i:], *m.Parent)
+		i = encodeVarintGenerated(dAtA, i, uint64(len(*m.Parent)))
+		i--
+		dAtA[i] = 0x1a
+	}
 	if m.ConsumptionPolicy != nil {
 		{
 			size, err := m.ConsumptionPolicy.MarshalToSizedBuffer(dAtA[:i])
@@ -3436,6 +3443,10 @@ func (m *Counter) Size() (n int) {
 		l = m.ConsumptionPolicy.Size()
 		n += 1 + l + sovGenerated(uint64(l))
 	}
+	if m.Parent != nil {
+		l = len(*m.Parent)
+		n += 1 + l + sovGenerated(uint64(l))
+	}
 	return n
 }
 
@@ -4597,6 +4608,7 @@ func (this *Counter) String() string {
 	s := strings.Join([]string{`&Counter{`,
 		`Value:` + strings.Replace(strings.Replace(fmt.Sprintf("%v", this.Value), "Quantity", "resource.Quantity", 1), `&`, ``, 1) + `,`,
 		`ConsumptionPolicy:` + strings.Replace(this.ConsumptionPolicy.String(), "CapacityRequestPolicy", "CapacityRequestPolicy", 1) + `,`,
+		`Parent:` + valueToStringGenerated(this.Parent) + `,`,
 		`}`,
 	}, "")
 	return s
@@ -6519,6 +6531,39 @@ func (m *Counter) Unmarshal(dAtA []byte) error {
 			if err := m.ConsumptionPolicy.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Parent", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowGenerated
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthGenerated
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			s := string(dAtA[iNdEx:postIndex])
+			m.Parent = &s
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

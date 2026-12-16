@@ -39,6 +39,20 @@ type CounterApplyConfiguration struct {
 	// Fixed consumption of already allocated devices is resolved using the
 	// current policy and counted even if it violates the policy's limits.
 	ConsumptionPolicy *CapacityRequestPolicyApplyConfiguration `json:"consumptionPolicy,omitempty"`
+	// parent optionally names another counter in the same counter set (and
+	// therefore in the same ResourceSlice) which is the parent of this counter
+	// in a hierarchy. Whenever a device consumes some amount of this counter,
+	// the same amount is also consumed from the parent counter and, in turn, from
+	// all of its direct and indirect parents. This ensures that the value of
+	// each counter in the hierarchy is never exceeded, regardless of the level
+	// at which devices consume counters.
+	//
+	// The parent must not be this counter itself and the parent chain must not
+	// contain cycles. The name must be a DNS label.
+	//
+	// This is an alpha field and requires enabling the DRAHierarchicalPartitioning
+	// feature gate.
+	Parent *string `json:"parent,omitempty"`
 }
 
 // CounterApplyConfiguration constructs a declarative configuration of the Counter type for use with
@@ -60,5 +74,13 @@ func (b *CounterApplyConfiguration) WithValue(value resource.Quantity) *CounterA
 // If called multiple times, the ConsumptionPolicy field is set to the value of the last call.
 func (b *CounterApplyConfiguration) WithConsumptionPolicy(value *CapacityRequestPolicyApplyConfiguration) *CounterApplyConfiguration {
 	b.ConsumptionPolicy = value
+	return b
+}
+
+// WithParent sets the Parent field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Parent field is set to the value of the last call.
+func (b *CounterApplyConfiguration) WithParent(value string) *CounterApplyConfiguration {
+	b.Parent = &value
 	return b
 }

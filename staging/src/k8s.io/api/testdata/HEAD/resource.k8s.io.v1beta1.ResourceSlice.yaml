@@ -136,6 +136,7 @@ spec:
             step: "0"
           validValues:
           - "0"
+        parent: parentValue
         value: "0"
     name: nameValue
   skipNodeOperations:

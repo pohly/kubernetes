@@ -97,6 +97,7 @@ var map_Counter = map[string]string{
 	"":                  "Counter describes a quantity that is available in a counter set.",
 	"value":             "value defines how much of a certain device counter is available.",
 	"consumptionPolicy": "consumptionPolicy defines how devices consume this counter. The consumed amount is rounded up according to the policy and must satisfy its limits.\n\nIf unset, devices can consume any amount up to the available counter value. If and only if the required amount is unspecified, then the policy default is used (if set) or the full counter value (if not set).\n\nFixed consumption of already allocated devices is resolved using the current policy and counted even if it violates the policy's limits.",
+	"parent":            "parent optionally names another counter in the same counter set (and therefore in the same ResourceSlice) which is the parent of this counter in a hierarchy. Whenever a device consumes some amount of this counter, the same amount is also consumed from the parent counter and, in turn, from all of its direct and indirect parents. This ensures that the value of each counter in the hierarchy is never exceeded, regardless of the level at which devices consume counters.\n\nThe parent must not be this counter itself and the parent chain must not contain cycles. The name must be a DNS label.\n\nThis is an alpha field and requires enabling the DRAHierarchicalPartitioning feature gate.",
 }
 
 func (Counter) SwaggerDoc() map[string]string {

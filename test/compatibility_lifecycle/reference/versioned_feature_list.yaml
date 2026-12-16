@@ -633,6 +633,12 @@
     lockToDefault: false
     preRelease: GA
     version: "1.38"
+- name: DRAHierarchicalPartitioning
+  versionedSpecs:
+  - default: false
+    lockToDefault: false
+    preRelease: Alpha
+    version: "1.39"
 - name: DRAListTypeAttributes
   versionedSpecs:
   - default: false
