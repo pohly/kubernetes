@@ -736,9 +736,11 @@ func (in wrapResourceSliceWithDevices) withSkipNodeOperations(skip ...resourceap
 	return wrapResourceSliceWithDevices{ResourceSlice: out}
 }
 
-func sliceWithCounterSets(name string, nodeSelection, pool any, driver string, counterSets ...resourceapi.CounterSet) wrapResourceSliceWithCounterSets {
+func sliceWithCounterSets(name string, nodeSelection, pool any, driver string, counterSets ...wrapCounterSet) wrapResourceSliceWithCounterSets {
 	slice := slice(name, nodeSelection, pool, driver)
-	slice.Spec.SharedCounters = counterSets
+	for _, counterSet := range counterSets {
+		slice.Spec.SharedCounters = append(slice.Spec.SharedCounters, counterSet.obj())
+	}
 	return wrapResourceSliceWithCounterSets{ResourceSlice: slice}
 }
 
@@ -748,6 +750,48 @@ type wrapResourceSliceWithCounterSets struct {
 
 func (in wrapResourceSliceWithCounterSets) obj() *resourceapi.ResourceSlice {
 	return in.ResourceSlice
+}
+
+type wrapCounterSet struct {
+	resourceapi.CounterSet
+}
+
+func (in wrapCounterSet) obj() resourceapi.CounterSet {
+	return in.CounterSet
+}
+
+// withCounter adds a counter with the given value.
+func (in wrapCounterSet) withCounter(name string, value resource.Quantity) wrapCounterSet {
+	out := in.DeepCopy()
+	out.Counters[name] = resourceapi.Counter{Value: value}
+	return wrapCounterSet{CounterSet: *out}
+}
+
+// withConsumptionPolicy sets the consumption policy of an existing counter.
+func (in wrapCounterSet) withConsumptionPolicy(name string, policy *resourceapi.CapacityRequestPolicy) wrapCounterSet {
+	out := in.DeepCopy()
+	counter := out.Counters[name]
+	counter.ConsumptionPolicy = policy
+	out.Counters[name] = counter
+	return wrapCounterSet{CounterSet: *out}
+}
+
+// withParent makes parent the parent of counter.
+func (in wrapCounterSet) withParent(counter, parent string) wrapCounterSet {
+	out := in.DeepCopy()
+	c := out.Counters[counter]
+	c.Parent = &parent
+	out.Counters[counter] = c
+	return wrapCounterSet{CounterSet: *out}
+}
+
+func counterSet(name string) wrapCounterSet {
+	return wrapCounterSet{
+		CounterSet: resourceapi.CounterSet{
+			Name:     name,
+			Counters: map[string]resourceapi.Counter{},
+		},
+	}
 }
 
 func resourcePool(name string, count int64) resourceapi.ResourcePool {
@@ -977,22 +1021,6 @@ func sliceWithMultipleDevices(name string, nodeSelection, pool any, driver strin
 	return sliceWithDevices(name, nodeSelection, pool, driver, devices...)
 }
 
-func counterSet(name string, counters map[string]resource.Quantity) resourceapi.CounterSet {
-	return resourceapi.CounterSet{
-		Name:     name,
-		Counters: toSharedCounters(counters),
-	}
-}
-
-// toSharedCounters converts shared counter quantities into Counter values.
-func toSharedCounters(counters map[string]resource.Quantity) map[string]resourceapi.Counter {
-	out := make(map[string]resourceapi.Counter, len(counters))
-	for name, quantity := range counters {
-		out[string(name)] = resourceapi.Counter{Value: quantity}
-	}
-	return out
-}
-
 // toConsumeCounters converts static consumed counter quantities into CounterRequirement values.
 func toConsumeCounters(counters map[string]resource.Quantity) map[string]resourceapi.CounterRequirement {
 	out := make(map[string]resourceapi.CounterRequirement, len(counters))
@@ -1151,7 +1179,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -1194,7 +1222,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -1232,7 +1260,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -1261,7 +1289,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node:          node(node1, region1),
@@ -1288,7 +1316,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -1331,7 +1359,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node:          node(node1, region1),
@@ -1358,7 +1386,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -1391,7 +1419,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 				sliceWithDevices(slice3, node1, resourcePool(pool2, 2), driverA,
 					device(device2).withDeviceCounterConsumption(
@@ -1399,7 +1427,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice4, node1, resourcePool(pool2, 2), driverA,
-					counterSet(counterSet2, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet2).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -1443,7 +1471,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node:          node(node1, region1),
@@ -1478,8 +1506,8 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
-					counterSet(counterSet2, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
+					counterSet(counterSet2).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -1513,8 +1541,8 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
-					counterSet(counterSet2, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
+					counterSet(counterSet2).withCounter(counter0, four),
 				),
 			),
 			node:          node(node1, region1),
@@ -1547,7 +1575,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -1590,7 +1618,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					).withAllowMultipleAllocations(),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -1629,7 +1657,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -1660,7 +1688,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				),
 			),
 			node:          node(node1, region1),
@@ -1986,11 +2014,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("8Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -2969,7 +2993,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{"c": resource.MustParse("1")}),
+					counterSet(counterSet1).withCounter("c", resource.MustParse("1")),
 				),
 			),
 			node:        node(node1, region1),
@@ -4039,11 +4063,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("8Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -4075,7 +4095,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{"c": resource.MustParse("10000000000000000000")}),
+					counterSet(counterSet1).withCounter("c", resource.MustParse("10000000000000000000")),
 				),
 			),
 			node: node(node1, region1),
@@ -4101,7 +4121,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{"c": resource.MustParse("1")}),
+					counterSet(counterSet1).withCounter("c", resource.MustParse("1")),
 				),
 				// driverB / pool "pool-1": same pool name, different driver. Its capacity and
 				// consumption differ (c:2) on purpose, so that leaving *either* cache keyed by
@@ -4113,7 +4133,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice4, node1, resourcePool(pool1, 2), driverB,
-					counterSet(counterSet1, map[string]resource.Quantity{"c": resource.MustParse("2")}),
+					counterSet(counterSet1).withCounter("c", resource.MustParse("2")),
 				),
 			),
 			node: node(node1, region1),
@@ -4143,7 +4163,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{"c": resource.MustParse("1")}),
+					counterSet(counterSet1).withCounter("c", resource.MustParse("1")),
 				),
 				// driverB / pool "pool-1": same pool name but a different counter set
 				// (counterSet2 with d:1). device2 over-consumes it (d:2) and must be rejected.
@@ -4153,7 +4173,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice4, node1, resourcePool(pool1, 2), driverB,
-					counterSet(counterSet2, map[string]resource.Quantity{"d": resource.MustParse("1")}),
+					counterSet(counterSet2).withCounter("d", resource.MustParse("1")),
 				),
 			),
 			node: node(node1, region1),
@@ -4182,7 +4202,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{"c": resource.MustParse("1")}),
+					counterSet(counterSet1).withCounter("c", resource.MustParse("1")),
 				),
 			),
 			node: node(node1, region1),
@@ -4235,7 +4255,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{"c": resource.MustParse("2")}),
+					counterSet(counterSet1).withCounter("c", resource.MustParse("2")),
 				),
 			),
 			node: node(node1, region1),
@@ -4290,7 +4310,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{"c": resource.MustParse("1")}),
+					counterSet(counterSet1).withCounter("c", resource.MustParse("1")),
 				),
 			),
 			node: node(node1, region1),
@@ -4438,7 +4458,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						withAttribute("stringAttribute", "blue"),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{"c": resource.MustParse("1")}),
+					counterSet(counterSet1).withCounter("c", resource.MustParse("1")),
 				),
 			),
 			node: node(node1, region1),
@@ -4504,11 +4524,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("8Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -4563,11 +4579,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("8Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -4640,16 +4652,8 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
-					counterSet(counterSet2,
-						map[string]resource.Quantity{
-							"cpus": resource.MustParse("8"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("18Gi")),
+					counterSet(counterSet2).withCounter("cpus", resource.MustParse("8")),
 				),
 			),
 			node: node(node1, region1),
@@ -4725,18 +4729,12 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"cpus":   resource.MustParse("8"),
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
-					counterSet(counterSet2,
-						map[string]resource.Quantity{
-							"cpus":   resource.MustParse("12"),
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
+					counterSet(counterSet1).
+						withCounter("cpus", resource.MustParse("8")).
+						withCounter("memory", resource.MustParse("18Gi")),
+					counterSet(counterSet2).
+						withCounter("cpus", resource.MustParse("12")).
+						withCounter("memory", resource.MustParse("18Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -4785,12 +4783,9 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"cpus":   resource.MustParse("8"),
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
+					counterSet(counterSet1).
+						withCounter("cpus", resource.MustParse("8")).
+						withCounter("memory", resource.MustParse("18Gi")),
 				),
 				sliceWithDevices(slice3, node1, resourcePool(pool2, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -4819,12 +4814,9 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice4, node1, resourcePool(pool2, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"cpus":   resource.MustParse("8"),
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
+					counterSet(counterSet1).
+						withCounter("cpus", resource.MustParse("8")).
+						withCounter("memory", resource.MustParse("18Gi")),
 				),
 			),
 			allocations: []resourceapi.AllocationResult{
@@ -4874,12 +4866,9 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("8Gi"),
-							"unused": resource.MustParse("1Gi"),
-						},
-					),
+					counterSet(counterSet1).
+						withCounter("memory", resource.MustParse("8Gi")).
+						withCounter("unused", resource.MustParse("1Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -4896,7 +4885,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 			classes:          objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				).obj()
 				counterSlice.Spec.SharedCounters[0].Counters[counter0] = resourceapi.Counter{}
 				return append(unwrapResourceSlices(sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
@@ -4933,11 +4922,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, pool1, driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("18Gi")),
 				),
 			),
 			allocations: []resourceapi.AllocationResult{
@@ -4976,11 +4961,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, pool1, driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("18Gi")),
 				),
 			),
 			allocations: []resourceapi.AllocationResult{
@@ -5013,11 +4994,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					device(device2),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("18Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -5092,11 +5069,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					).withNodeSelection(node2),
 				),
 				sliceWithCounterSets(slice2, nodeSelectionPerDevice, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("18Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -5133,11 +5106,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					).withNodeSelection(nodeLabelSelector(regionKey, region1)),
 				),
 				sliceWithCounterSets(slice2, nodeSelectionPerDevice, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("18Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -5188,11 +5157,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					).withNodeSelection(nodeSelectionAll),
 				),
 				sliceWithCounterSets(slice2, nodeSelectionPerDevice, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("18Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("18Gi")),
 				),
 				sliceWithDevices(slice3, node1, resourcePool(pool2, 2), driverB,
 					device(device1).withDeviceCounterConsumption(
@@ -5218,11 +5183,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice4, node1, resourcePool(pool2, 2), driverB,
-					counterSet(counterSet2,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("12Gi"),
-						},
-					),
+					counterSet(counterSet2).withCounter("memory", resource.MustParse("12Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -5740,18 +5701,11 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"cpu1": resource.MustParse("1"),
-							"cpu2": resource.MustParse("1"),
-							"cpu3": resource.MustParse("1"),
-						},
-					),
-					counterSet(counterSet2,
-						map[string]resource.Quantity{
-							"mem": resource.MustParse("30Gi"),
-						},
-					),
+					counterSet(counterSet1).
+						withCounter("cpu1", resource.MustParse("1")).
+						withCounter("cpu2", resource.MustParse("1")).
+						withCounter("cpu3", resource.MustParse("1")),
+					counterSet(counterSet2).withCounter("mem", resource.MustParse("30Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -5931,9 +5885,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						withBindingConditions([]string{"IsPrepare"}, []string{"BindingFailed"}),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -5977,9 +5929,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						withBindingConditions([]string{"IsPrepare2"}, []string{"BindingFailed2"}),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -6030,9 +5980,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						withBindingConditions([]string{"IsReady"}, []string{"BindingTimeout"}),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -6069,9 +6017,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						withBindingConditions([]string{"IsPrepare"}, []string{"BindingFailed"}),
 				),
 				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 4), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 4), driverA,
 					device(device2).
@@ -6082,9 +6028,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						),
 				),
 				sliceWithCounterSets(slice1, node1, resourcePool(pool1, 4), driverA,
-					counterSet(counterSet2, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet2).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -6132,9 +6076,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						),
 				),
 				sliceWithCounterSets(slice2, node1, pool1, driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node:          node(node1, region1),
@@ -6172,9 +6114,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -7641,11 +7581,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					).withAllowMultipleAllocations(),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							"memory": resource.MustParse("8Gi"),
-						},
-					),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node: node(node1, region1),
@@ -7711,9 +7647,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						withAllowMultipleAllocations(),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: one,
-					}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				),
 			),
 			node:          node(node1, region1),
@@ -7752,9 +7686,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 						),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"c": resource.MustParse("1"),
-					}),
+					counterSet(counterSet1).withCounter("c", resource.MustParse("1")),
 				),
 			),
 			node: node(node1, region1),
@@ -8073,7 +8005,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				),
 			),
 			node: node(node1, region1),
@@ -8109,7 +8041,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: two}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				),
 			),
 			node: node(node1, region1),
@@ -8146,7 +8078,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				),
 			),
 			node: node(node1, region1),
@@ -8177,7 +8109,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				),
 			),
 			node: node(node1, region1),
@@ -8266,16 +8198,8 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					).withAllowMultipleAllocations().withCapacityRequestPolicyRange((map[resourceapi.QualifiedName]resource.Quantity{capacity1: four})),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1,
-						map[string]resource.Quantity{
-							counter0: four,
-						},
-					),
-					counterSet(counterSet2,
-						map[string]resource.Quantity{
-							counter1: resource.MustParse("8"),
-						},
-					),
+					counterSet(counterSet1).withCounter(counter0, four),
+					counterSet(counterSet2).withCounter(counter1, resource.MustParse("8")),
 				),
 			),
 			node: node(node1, region1),
@@ -9960,13 +9884,13 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					device(device1),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 4), driverA,
-					counterSet(counterSet1, nil),
+					counterSet(counterSet1),
 				),
 				sliceWithDevices(slice3, node1, resourcePool(pool1, 4), driverA,
 					device(device2),
 				),
 				sliceWithCounterSets(slice4, node1, resourcePool(pool1, 4), driverA,
-					counterSet(counterSet1, nil),
+					counterSet(counterSet1),
 				),
 			),
 			node:        node(node1, region1),
@@ -9994,7 +9918,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, nil),
+					counterSet(counterSet1),
 				),
 			),
 			node:        node(node1, region1),
@@ -10019,9 +9943,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"other-memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("other-memory", resource.MustParse("8Gi")),
 				),
 			),
 			node:        node(node1, region1),
@@ -10046,9 +9968,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, pool2, driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node:        node(node1, region1),
@@ -10078,9 +9998,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 			classes: objects(class(classA, driverA)),
 			slices: unwrapResourceSlices(
 				sliceWithCounterSets(slice1, node1, resourcePool(pool1, 3), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA,
 					device(device1).withCapacity("memory", "6Gi").withDeviceCounterConsumption(
@@ -10132,9 +10050,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 			classes: objects(class(classA, driverA)),
 			slices: unwrapResourceSlices(
 				sliceWithCounterSets(slice1, node1, resourcePool(pool1, 3), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -10179,9 +10095,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 			classes: objects(class(classA, driverA)),
 			slices: unwrapResourceSlices(
 				sliceWithCounterSets(slice1, node1, resourcePool(pool1, 3), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -10220,9 +10134,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						"memory": resource.MustParse("8Gi"),
-					}),
+					counterSet(counterSet1).withCounter("memory", resource.MustParse("8Gi")),
 				),
 			),
 			node:        node(node1, region1),
@@ -10251,7 +10163,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: two}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				),
 			),
 			node: node(node1, region1),
@@ -10289,7 +10201,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: two}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				),
 			),
 			node: node(node1, region1),
@@ -10327,7 +10239,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					device(device1).withAttribute("pick", "a").withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device2).withAttribute("pick", "b").withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 				),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: three})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, three)),
 			),
 			node: node(node1, region1),
 			expectResults: []any{
@@ -10455,7 +10367,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				),
 			),
 			node: node(node1, region1),
@@ -10496,7 +10408,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				),
 			),
 			node: node(node1, region1),
@@ -10525,7 +10437,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				),
 			),
 			node: node(node1, region1),
@@ -10570,7 +10482,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				),
 			),
 			node: node(node1, region1),
@@ -10616,7 +10528,7 @@ func TestAllocator(t *testing.T, supportedFeatures Features, newAllocator newAll
 					),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				),
 			),
 			node: node(node1, region1),
@@ -11612,7 +11524,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 					device(device1).withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0})),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: two}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				),
 			),
 			node: node(node1, region1),
@@ -11642,7 +11554,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 					device(device1).withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0})),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: two}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				),
 			),
 			node:        node(node1, region1),
@@ -11673,8 +11585,8 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet2, map[string]resourceapi.QualifiedName{counter0: capacity0})),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: two}),
-					counterSet(counterSet2, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, two),
+					counterSet(counterSet2).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -11710,16 +11622,12 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet2, map[string]resourceapi.QualifiedName{counter0: capacity0})),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {
-						Value: two, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{ValidRange: &resourceapi.CapacityRequestPolicyRange{
-							Min: new(resource.MustParse("1")), Step: new(resource.MustParse("2")),
-						}},
-					}}},
-					resourceapi.CounterSet{Name: counterSet2, Counters: map[string]resourceapi.Counter{counter0: {
-						Value: four, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{ValidRange: &resourceapi.CapacityRequestPolicyRange{
-							Min: new(resource.MustParse("1")), Step: new(resource.MustParse("2")),
-						}},
-					}}},
+					counterSet(counterSet1).withCounter(counter0, two).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{ValidRange: &resourceapi.CapacityRequestPolicyRange{
+						Min: new(resource.MustParse("1")), Step: new(resource.MustParse("2")),
+					}}),
+					counterSet(counterSet2).withCounter(counter0, four).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{ValidRange: &resourceapi.CapacityRequestPolicyRange{
+						Min: new(resource.MustParse("1")), Step: new(resource.MustParse("2")),
+					}}),
 				),
 			),
 			node: node(node1, region1),
@@ -11760,8 +11668,8 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 					device(device2).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet2, map[string]resourceapi.QualifiedName{counter0: capacity0})),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: two}),
-					counterSet(counterSet2, map[string]resource.Quantity{counter0: four}),
+					counterSet(counterSet1).withCounter(counter0, two),
+					counterSet(counterSet2).withCounter(counter0, four),
 				),
 			),
 			node: node(node1, region1),
@@ -11801,10 +11709,8 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 					device(device2).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet2, map[string]resourceapi.QualifiedName{counter0: capacity0})),
 				),
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: two}),
-					resourceapi.CounterSet{Name: counterSet2, Counters: map[string]resourceapi.Counter{counter0: {
-						Value: four, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{ValidValues: []resource.Quantity{four}},
-					}}},
+					counterSet(counterSet1).withCounter(counter0, two),
+					counterSet(counterSet2).withCounter(counter0, four).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{ValidValues: []resource.Quantity{four}}),
 				),
 			),
 			node: node(node1, region1),
@@ -11836,9 +11742,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -11876,9 +11780,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes:          objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -11919,9 +11821,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(classWithAllowMultipleAllocations(classA, driverA, true)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: one,
-					}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -11960,7 +11860,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: three, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, three).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}})),
 			),
 			node:          node(node1, region1),
 			expectResults: nil,
@@ -11991,7 +11891,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 					device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: three, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: one})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, three).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}), counterSet(counterSet2).withCounter(counter0, one)),
 			),
 			node: node(node1, region1),
 			expectResults: []any{
@@ -12022,7 +11922,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: two, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, two).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}})),
 			),
 			node: node(node1, region1),
 			expectResults: []any{
@@ -12056,7 +11956,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("10000000000000000000")}))),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("10000000000000000000")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10000000000000000000"))),
 			),
 			node: node(node1, region1),
 			expectResults: []any{
@@ -12082,7 +11982,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: one, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{ValidRange: &resourceapi.CapacityRequestPolicyRange{Min: new(resource.MustParse("1"))}}}}}),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, one).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{ValidRange: &resourceapi.CapacityRequestPolicyRange{Min: new(resource.MustParse("1"))}})),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool1, device1, true))},
@@ -12112,7 +12012,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: one, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{ValidRange: &resourceapi.CapacityRequestPolicyRange{Min: new(resource.MustParse("1"))}}}}}),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, one).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{ValidRange: &resourceapi.CapacityRequestPolicyRange{Min: new(resource.MustParse("1"))}})),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool1, device1, true))},
@@ -12145,7 +12045,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: one})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, one)),
 			),
 			node:          node(node1, region1),
 			expectResults: nil,
@@ -12178,7 +12078,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device3).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: one}), counterSet(counterSet2, map[string]resource.Quantity{counter0: one})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, one), counterSet(counterSet2).withCounter(counter0, one)),
 			),
 			node: node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool1, device1, true)),
@@ -12215,7 +12115,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: one})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, one)),
 			),
 			node:          node(node1, region1),
 			expectResults: nil,
@@ -12248,7 +12148,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device3).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: one}), counterSet(counterSet2, map[string]resource.Quantity{counter0: one})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, one), counterSet(counterSet2).withCounter(counter0, one)),
 			),
 			node: node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceRequestAllocationResult(req0, driverA, pool1, device3).withConsumedCapacity(&fixedShareID, nil)),
@@ -12283,9 +12183,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(classWithAllowMultipleAllocations(classA, driverA, true)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: one,
-					}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -12324,9 +12222,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(classWithAllowMultipleAllocations(classA, driverA, true)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withCapacity(capacity0, two).withDeviceCounterConsumption(
@@ -12365,9 +12261,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes:          objects(classWithAllowMultipleAllocations(classA, driverA, true)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: four,
-					}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withCapacity(capacity0, two).withDeviceCounterConsumption(
@@ -12403,9 +12297,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes:          objects(classWithAllowMultipleAllocations(classA, driverA, true)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withCapacity(capacity0, four).withDeviceCounterConsumption(
@@ -12441,9 +12333,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes:          objects(classWithAllowMultipleAllocations(classA, driverA, true)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withCapacity(capacity0, one).withDeviceCounterConsumption(
@@ -12479,9 +12369,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes:          objects(classWithAllowMultipleAllocations(classA, driverA, true)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: one,
-					}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withCapacity(capacity0, two).withDeviceCounterConsumption(
@@ -12529,9 +12417,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(classWithAllowMultipleAllocations(classA, driverA, true)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: one,
-					}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withCapacity(capacity0, two).withDeviceCounterConsumption(
@@ -12567,9 +12453,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(classWithAllowMultipleAllocations(classA, driverA, true)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withCapacity(capacity0, resourceapi.DeviceCapacity{Value: four, RequestPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}).withDeviceCounterConsumption(
@@ -12614,9 +12498,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -12654,9 +12536,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes:          objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -12691,9 +12571,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes:          objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -12732,9 +12610,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes:          objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -12775,7 +12651,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(&resourceapi.DeviceClass{ObjectMeta: metav1.ObjectMeta{Name: classA}}),
 			slices: unwrapResourceSlices(
 				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one})),
+					counterSet(counterSet1).withCounter(counter0, one)),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1,
 						map[string]resourceapi.QualifiedName{counter0: capacity0}))),
@@ -12807,9 +12683,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes:          objects(classWithAllowMultipleAllocations(classA, driverA, true)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: four,
-					}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				).obj()
 				counter := counterSlice.Spec.SharedCounters[0].Counters[counter0]
 				counter.ConsumptionPolicy = &resourceapi.CapacityRequestPolicy{
@@ -12862,9 +12736,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: four,
-					}),
+					counterSet(counterSet1).withCounter(counter0, four),
 				).obj()
 				counter := counterSlice.Spec.SharedCounters[0].Counters[counter0]
 				counter.ConsumptionPolicy = &resourceapi.CapacityRequestPolicy{
@@ -12918,7 +12790,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{counter0: one}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				).obj()
 				counterSlice.Spec.SharedCounters[0].Counters[counter0] = resourceapi.Counter{
 					Value: one,
@@ -12974,9 +12846,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: two,
-					}),
+					counterSet(counterSet1).withCounter(counter0, two),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -13029,9 +12899,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: one,
-					}),
+					counterSet(counterSet1).withCounter(counter0, one),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -13063,9 +12931,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: three,
-					}),
+					counterSet(counterSet1).withCounter(counter0, three),
 				).obj()
 				counter := counterSlice.Spec.SharedCounters[0].Counters[counter0]
 				counter.ConsumptionPolicy = &resourceapi.CapacityRequestPolicy{
@@ -13113,12 +12979,8 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: four,
-					}),
-					counterSet(counterSet2, map[string]resource.Quantity{
-						counter0: resource.MustParse("36893488147419103232"),
-					}),
+					counterSet(counterSet1).withCounter(counter0, four),
+					counterSet(counterSet2).withCounter(counter0, resource.MustParse("36893488147419103232")),
 				).obj()
 				counter := counterSlice.Spec.SharedCounters[0].Counters[counter0]
 				counter.ConsumptionPolicy = &resourceapi.CapacityRequestPolicy{
@@ -13181,9 +13043,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: three,
-					}),
+					counterSet(counterSet1).withCounter(counter0, three),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -13238,9 +13098,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			classes: objects(class(classA, driverA)),
 			slices: func() []*resourceapi.ResourceSlice {
 				counterSlice := sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA,
-					counterSet(counterSet1, map[string]resource.Quantity{
-						counter0: three,
-					}),
+					counterSet(counterSet1).withCounter(counter0, three),
 				).obj()
 				deviceSlice := sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device1).withDeviceCounterConsumption(
@@ -13281,7 +13139,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: &fixedShareID, ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: zero}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: one})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, one)),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
@@ -13309,7 +13167,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000002"))})},
 			classes: objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: three})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, three)),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: two})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
@@ -13338,7 +13196,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: &fixedShareID, ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("10")}}}, AdminAccess: new(true)})},
 			classes: objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("5")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("5"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: two})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
@@ -13367,7 +13225,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: &fixedShareID, ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("10")}}}, AdminAccess: new(true)})},
 			classes: objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("5")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("5"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA,
 					device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: two})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
@@ -13395,9 +13253,9 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).withCounter(counter0, two)),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool2, device3, false))},
@@ -13422,9 +13280,9 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: two, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).withCounter(counter0, two).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}})),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool2, device3, false))},
@@ -13449,9 +13307,11 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: two}, counter1: {Value: two, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).
+					withCounter(counter0, two).
+					withCounter(counter1, two).withConsumptionPolicy(counter1, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}})),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool1, device1, false))},
@@ -13476,9 +13336,9 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).withCounter(counter0, two)),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool2, device3, false))},
@@ -13504,9 +13364,9 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: two, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).withCounter(counter0, two).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}})),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool2, device3, false))},
@@ -13529,9 +13389,11 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: two}, counter1: {Value: two, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).
+					withCounter(counter0, two).
+					withCounter(counter1, two).withConsumptionPolicy(counter1, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}})),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool1, device2, false))},
@@ -13557,9 +13419,9 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node2, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).withCounter(counter0, two)),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool2, device3, false))},
@@ -13584,9 +13446,9 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node2, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: two, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).withCounter(counter0, two).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}})),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool2, device3, false))},
@@ -13611,9 +13473,11 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node2, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: two}, counter1: {Value: two, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).
+					withCounter(counter0, two).
+					withCounter(counter1, two).withConsumptionPolicy(counter1, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}})),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool1, device2, false))},
@@ -13638,9 +13502,9 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node2, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).withCounter(counter0, two)),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool2, device3, false))},
@@ -13666,9 +13530,9 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node2, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: two, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).withCounter(counter0, two).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}})),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool2, device3, false))},
@@ -13691,9 +13555,11 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			slices: unwrapResourceSlices(
 				sliceWithDevices(slice1, node2, resourcePool(pool1, 3), driverA, device(device1).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
 				sliceWithDevices(slice2, node1, resourcePool(pool1, 3), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: two}, counter1: {Value: two, ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}),
+				sliceWithCounterSets(slice3, node1, resourcePool(pool1, 3), driverA, counterSet(counterSet1).
+					withCounter(counter0, two).
+					withCounter(counter1, two).withConsumptionPolicy(counter1, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}})),
 				sliceWithDevices(slice4, node1, resourcePool(pool2, 2), driverA, device(device3).withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: one}))),
-				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2, map[string]resource.Quantity{counter0: two})),
+				sliceWithCounterSets("static-counters", node1, resourcePool(pool2, 2), driverA, counterSet(counterSet2).withCounter(counter0, two)),
 			),
 			node:          node(node1, region1),
 			expectResults: []any{matchAllocationResult(localNodeSelector(node1), deviceAllocationResult(req0, driverA, pool1, device2, false))},
@@ -13718,7 +13584,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001"))})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, true)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("4")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("4")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("7")}))),
 			),
@@ -13744,7 +13610,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001"))})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("2")}))),
 			),
@@ -13767,7 +13633,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001"))})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("7")}))),
 			),
@@ -13790,7 +13656,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001"))})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("8"), ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two, resource.MustParse("7")}}}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("8")).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two, resource.MustParse("7")}}), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("2")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("5")}))),
 			),
@@ -13816,7 +13682,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001"))})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10"), ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two}}), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("2")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("7")}))),
 			),
@@ -13839,7 +13705,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001"))})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("7")}))),
 			),
@@ -13862,7 +13728,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001"))})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations()),
 			),
@@ -13885,7 +13751,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("8")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("14")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("14")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 			),
@@ -13911,7 +13777,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("8")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 			),
@@ -13937,7 +13803,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("6")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("4")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("4")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 			),
@@ -13963,7 +13829,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("7")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet2, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 			),
@@ -13989,7 +13855,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("4")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10"), ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two, resource.MustParse("6")}}}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")).withConsumptionPolicy(counter0, &resourceapi.CapacityRequestPolicy{Default: new(two), ValidValues: []resource.Quantity{two, resource.MustParse("6")}}), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 			),
@@ -14016,7 +13882,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000002")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("4")}}}})},
 			classes: objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 			),
@@ -14042,7 +13908,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("7")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations()),
 			),
@@ -14069,7 +13935,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000002"))})},
 			classes: objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations()),
 			),
@@ -14096,7 +13962,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000002"))})},
 			classes: objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")}))),
 			),
@@ -14123,7 +13989,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000002"))})},
 			classes: objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 			),
@@ -14147,7 +14013,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 				allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000002"))})},
 			classes: objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 			),
@@ -14170,7 +14036,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("4")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")}))),
 			),
@@ -14196,7 +14062,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001"))})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(deviceCounterConsumptionValueFrom(counterSet1, map[string]resourceapi.QualifiedName{counter0: capacity0}))),
 			),
@@ -14219,7 +14085,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: "removed", Counters: map[string]resource.Quantity{counter0: resource.MustParse("10")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations()),
 			),
@@ -14242,7 +14108,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{"removed": resource.MustParse("10")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations()),
 			),
@@ -14265,7 +14131,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: "removed", Counters: map[string]resource.Quantity{counter0: resource.MustParse("10")}}, {CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("7"), "removed": resource.MustParse("10")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations()),
 			),
@@ -14291,7 +14157,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: "removed", Counters: map[string]resource.Quantity{counter0: resource.MustParse("0")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations()),
 			),
@@ -14314,7 +14180,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{"removed": resource.MustParse("0")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")})),
 					device(device1).withAllowMultipleAllocations()),
 			),
@@ -14337,7 +14203,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("1")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")}))),
 			),
 			node:          node(node1, region1),
@@ -14359,7 +14225,7 @@ func sharedConsumableCapacityCases() map[string]AllocatorTestCase {
 			allocations:      []resourceapi.AllocationResult{allocationResult(resourceapi.DeviceRequestAllocationResult{Request: req0, Driver: driverA, Pool: pool1, Device: device1, ShareID: new(apitypes.UID("00000000-0000-4000-8000-000000000001")), ConsumedCounters: []resourceapi.CounterSetConsumption{{CounterSet: counterSet1, Counters: map[string]resource.Quantity{counter0: resource.MustParse("7")}}}})},
 			classes:          objects(classWithAllowMultipleAllocations(classB, driverA, false)),
 			slices: unwrapResourceSlices(
-				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, resourceapi.CounterSet{Name: counterSet1, Counters: map[string]resourceapi.Counter{counter0: {Value: resource.MustParse("10")}}}, counterSet(counterSet2, map[string]resource.Quantity{counter0: resource.MustParse("10")})),
+				sliceWithCounterSets(slice2, node1, resourcePool(pool1, 2), driverA, counterSet(counterSet1).withCounter(counter0, resource.MustParse("10")), counterSet(counterSet2).withCounter(counter0, resource.MustParse("10"))),
 				sliceWithDevices(slice1, node1, resourcePool(pool1, 2), driverA, device(device2).withDeviceCounterConsumption(deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: resource.MustParse("4")}))),
 			),
 			node:          node(node1, region1),
@@ -14397,7 +14263,7 @@ func testSharedConsumableCapacity(tCtx ktesting.TContext, supportedFeatures Feat
 
 						static := deviceCounterConsumption(counterSet1, map[string]resource.Quantity{counter0: one})
 						shared := device(device1).withAllowMultipleAllocations().withDeviceCounterConsumption(*static.DeepCopy())
-						set := counterSet(counterSet1, map[string]resource.Quantity{counter0: one})
+						set := counterSet(counterSet1).withCounter(counter0, one)
 						set.Counters[counter0] = resourceapi.Counter{
 							Value: one,
 							ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{
