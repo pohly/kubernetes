@@ -306,3 +306,80 @@ func Convert_api_DeviceCapacities_To_Map_v1_QualifiedName_To_v1_DeviceCapacity(i
 	*out = m
 	return nil
 }
+
+func Convert_v1_CounterSet_To_api_CounterSet(in *resourceapi.CounterSet, out *CounterSet, s conversion.Scope) error {
+	if err := Convert_string_To_api_UniqueString(&in.Name, &out.Name, s); err != nil {
+		return err
+	}
+	out.Counters = nil
+	if in.Counters == nil {
+		return nil
+	}
+
+	nodes := make(map[string]*Counter, len(in.Counters))
+	for name, counter := range in.Counters {
+		nodes[name] = &Counter{
+			Name:              name,
+			Value:             counter.Value,
+			ConsumptionPolicy: counter.ConsumptionPolicy,
+		}
+	}
+	for name, counter := range in.Counters {
+		if counter.Parent == nil {
+			continue
+		}
+		parent, found := nodes[*counter.Parent]
+		if !found || hasParentCycle(in.Counters, name) {
+			// Cannot happen for validated slices. Don't fail, but treat the parent as unknown
+			// with zero capacity, so that allocating from it is bound to fail.
+			parent = &Counter{Name: *counter.Parent}
+		}
+		nodes[name].Parent = parent
+	}
+	out.Counters = make(map[string]Counter, len(nodes))
+	for name, node := range nodes {
+		out.Counters[name] = *node
+	}
+	return nil
+}
+
+// hasParentCycle returns true if following the parent references starting at
+// the named counter leads back to that counter.
+func hasParentCycle(counters map[string]resourceapi.Counter, start string) bool {
+	current := start
+	for range len(counters) {
+		parent := counters[current].Parent
+		if parent == nil {
+			return false
+		}
+		if *parent == start {
+			return true
+		}
+		current = *parent
+	}
+	// A cycle which does not include the start.
+	return false
+}
+
+func Convert_api_CounterSet_To_v1_CounterSet(in *CounterSet, out *resourceapi.CounterSet, s conversion.Scope) error {
+	if err := Convert_api_UniqueString_To_string(&in.Name, &out.Name, s); err != nil {
+		return err
+	}
+	out.Counters = nil
+	if in.Counters == nil {
+		return nil
+	}
+
+	out.Counters = make(map[string]resourceapi.Counter, len(in.Counters))
+	for name, counter := range in.Counters {
+		v1Counter := resourceapi.Counter{
+			Value:             counter.Value,
+			ConsumptionPolicy: counter.ConsumptionPolicy,
+		}
+		if counter.Parent != nil {
+			v1Counter.Parent = &counter.Parent.Name
+		}
+		out.Counters[name] = v1Counter
+	}
+	return nil
+}

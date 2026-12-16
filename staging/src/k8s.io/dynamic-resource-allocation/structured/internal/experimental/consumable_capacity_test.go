@@ -811,7 +811,7 @@ func testResolveConsumedCountersFatalBeatsSoft(tCtx ktesting.TContext) {
 			CounterSets: map[draapi.UniqueString]*draapi.CounterSet{
 				setName: {
 					Name: setName,
-					Counters: map[string]resourceapi.Counter{
+					Counters: map[string]draapi.Counter{
 						"soft": {
 							Value: two,
 							ConsumptionPolicy: &resourceapi.CapacityRequestPolicy{

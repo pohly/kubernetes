@@ -686,7 +686,7 @@ type allocator struct {
 
 // counterSets is a map with the name of counter sets to the counters in
 // the set.
-type counterSets map[draapi.UniqueString]map[string]resourceapi.Counter
+type counterSets map[draapi.UniqueString]map[string]draapi.Counter
 
 // matchKey identifies a device/request pair.
 type matchKey struct {
@@ -1712,7 +1712,7 @@ func (alloc *allocator) checkAvailableCounters(device deviceWithID) (bool, error
 	if !found {
 		availableCountersForPool = make(counterSets, len(pool.CounterSets))
 		for _, counterSet := range pool.CounterSets {
-			availableCountersForCounterSet := make(map[string]resourceapi.Counter, len(counterSet.Counters))
+			availableCountersForCounterSet := make(map[string]draapi.Counter, len(counterSet.Counters))
 			for name, c := range counterSet.Counters {
 				availableCountersForCounterSet[name] = c
 			}
@@ -1775,13 +1775,13 @@ func (alloc *allocator) checkAvailableCounters(device deviceWithID) (bool, error
 	for _, deviceCounterConsumption := range device.ConsumesCounters {
 		consumedCountersForCounterSet, found := consumedCountersForPool[deviceCounterConsumption.CounterSet]
 		if !found {
-			consumedCountersForCounterSet = make(map[string]resourceapi.Counter)
+			consumedCountersForCounterSet = make(map[string]draapi.Counter)
 			consumedCountersForPool[deviceCounterConsumption.CounterSet] = consumedCountersForCounterSet
 		}
 		for name, c := range deviceCounterConsumption.Counters {
 			consumedCounters, found := consumedCountersForCounterSet[name]
 			if !found {
-				consumedCountersForCounterSet[name] = resourceapi.Counter{Value: *c.Value}
+				consumedCountersForCounterSet[name] = draapi.Counter{Value: *c.Value}
 				continue
 			}
 			consumedCounters.Value.Add(*c.Value)

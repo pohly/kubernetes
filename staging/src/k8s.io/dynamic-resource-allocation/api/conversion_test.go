@@ -26,6 +26,7 @@ import (
 	resourceapi "k8s.io/api/resource/v1"
 	"k8s.io/apimachinery/pkg/api/apitesting/fuzzer"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	apitest "k8s.io/dynamic-resource-allocation/api/internal/test"
@@ -193,4 +194,92 @@ func TestDeepCopyUnknownAttributeValue(t *testing.T) {
 		t.Fatalf("v1 -> api: %v", err)
 	}
 	apiObj.DeepCopy()
+}
+
+func TestConvertCounterParents(t *testing.T) {
+	q := resource.MustParse("4")
+	counter := func(parent string) resourceapi.Counter {
+		c := resourceapi.Counter{Value: q}
+		if parent != "" {
+			c.Parent = &parent
+		}
+		return c
+	}
+
+	testcases := map[string]struct {
+		counters map[string]resourceapi.Counter
+		// Expected parent chain per counter, ending at the first counter without parent.
+		expectChains map[string][]string
+		// Expected value of the last counter in the chain.
+		expectLastValue map[string]string
+	}{
+		"no-parent": {
+			counters:        map[string]resourceapi.Counter{"a": counter("")},
+			expectChains:    map[string][]string{"a": {"a"}},
+			expectLastValue: map[string]string{"a": "4"},
+		},
+		"chain": {
+			counters: map[string]resourceapi.Counter{"node": counter(""), "socket": counter("node"), "numa": counter("socket")},
+			expectChains: map[string][]string{
+				"node":   {"node"},
+				"socket": {"socket", "node"},
+				"numa":   {"numa", "socket", "node"},
+			},
+			expectLastValue: map[string]string{"numa": "4"},
+		},
+		"dangling-parent": {
+			counters:        map[string]resourceapi.Counter{"a": counter("missing")},
+			expectChains:    map[string][]string{"a": {"a", "missing"}},
+			expectLastValue: map[string]string{"a": "0"},
+		},
+		"cycle": {
+			counters: map[string]resourceapi.Counter{"a": counter("b"), "b": counter("a"), "self": counter("self")},
+			expectChains: map[string][]string{
+				"a":    {"a", "b"},
+				"b":    {"b", "a"},
+				"self": {"self", "self"},
+			},
+		},
+	}
+	for name, tc := range testcases {
+		t.Run(name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			if err := resourceapi.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			if err := AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			in := &resourceapi.ResourceSlice{Spec: resourceapi.ResourceSliceSpec{
+				SharedCounters: []resourceapi.CounterSet{{Name: "set", Counters: tc.counters}},
+			}}
+			var converted ResourceSlice
+			if err := scheme.Convert(in, &converted, nil); err != nil {
+				t.Fatal(err)
+			}
+			out := converted.Spec.SharedCounters[0]
+			for counterName, expect := range tc.expectChains {
+				var chain []string
+				var last Counter
+				for c := new(out.Counters[counterName]); c != nil; c = c.Parent {
+					chain = append(chain, c.Name)
+					last = *c
+				}
+				if diff := cmp.Diff(expect, chain); diff != "" {
+					t.Errorf("counter %s chain mismatch (-want +got):\n%s", counterName, diff)
+				}
+				if v, ok := tc.expectLastValue[counterName]; ok && last.Value.String() != v {
+					t.Errorf("counter %s: expected last value %s, got %s", counterName, v, last.Value.String())
+				}
+			}
+
+			var back resourceapi.ResourceSlice
+			if err := scheme.Convert(&converted, &back, nil); err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tc.counters, back.Spec.SharedCounters[0].Counters); diff != "" {
+				t.Errorf("round-trip mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
 }

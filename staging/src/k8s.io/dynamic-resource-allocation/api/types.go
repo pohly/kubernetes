@@ -122,9 +122,25 @@ type ResourceSliceSpec struct {
 	SkipNodeOperations     []resourceapi.SkipNodeOperation `json:",omitempty"`
 }
 
+// +k8s:conversion-gen=false
 type CounterSet struct {
 	Name     UniqueString
-	Counters map[string]resourceapi.Counter `json:",omitempty"`
+	Counters map[string]Counter `json:",omitempty"`
+}
+
+// Counter mirrors resourceapi.Counter. The name of the counter is
+// included and the parent reference is resolved when converting a ResourceSlice.
+//
+// +k8s:conversion-gen=false
+type Counter struct {
+	Name              string
+	Value             resource.Quantity
+	ConsumptionPolicy *resourceapi.CapacityRequestPolicy `json:",omitempty"`
+	// Parent is never nil for a counter that has a parent in the v1 API. If
+	// the v1 parent does not exist, then it is a Counter with that name
+	// and a zero value. The latter cannot happen for ResourceSlices which
+	// passed validation.
+	Parent *Counter `json:",omitempty"`
 }
 
 type ResourcePool struct {

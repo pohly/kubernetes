@@ -241,7 +241,7 @@ func calculateConsumedCapacity(requestedVal *resource.Quantity, capacity *draapi
 
 // ResolveCounterConsumption provides the implementation of the externally-usable
 // ResolveCounterConsumption in k8s.io/dynamic-resource-allocation/structured.
-func ResolveCounterConsumption(requestedValue *resource.Quantity, counter resourceapi.Counter, fractionalCapacityRange bool) (resource.Quantity, bool, error) {
+func ResolveCounterConsumption(requestedValue *resource.Quantity, counter draapi.Counter, fractionalCapacityRange bool) (resource.Quantity, bool, error) {
 	quantity, err := calculateConsumedQuantity(requestedValue, counter.Value, counter.ConsumptionPolicy, fractionalCapacityRange)
 	if err != nil {
 		return resource.Quantity{}, false, err

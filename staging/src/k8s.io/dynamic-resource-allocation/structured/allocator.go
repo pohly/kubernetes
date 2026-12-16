@@ -120,7 +120,7 @@ func AddToAllocatedState(state *AllocatedState, allocations iter.Seq[*resourceap
 // an error indicates that resolution failed.
 // A nil requested value selects the policy default or the counter's full value.
 func ResolveCounterConsumption(requestedValue *resource.Quantity, counter resourceapi.Counter, features Features) (resource.Quantity, bool, error) {
-	return experimental.ResolveCounterConsumption(requestedValue, counter, features.FractionalCapacityRange)
+	return experimental.ResolveCounterConsumption(requestedValue, draapi.Counter{Value: counter.Value, ConsumptionPolicy: counter.ConsumptionPolicy}, features.FractionalCapacityRange)
 }
 
 // Allocator calculates how to allocate a set of unallocated claims which use
